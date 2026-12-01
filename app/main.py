@@ -95,6 +95,10 @@ def init_db():
             created TEXT DEFAULT CURRENT_TIMESTAMP,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             domain_id INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE);
+        -- Sesiones activas: se guarda solo el hash del identificador, nunca el valor real
+        CREATE TABLE IF NOT EXISTS sessions(
+            sid_hash TEXT PRIMARY KEY, expires REAL NOT NULL,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE);
         """)
 
 
@@ -138,18 +142,43 @@ def verify_csrf(request: Request, token: str | None):
         raise HTTPException(403, "Token CSRF no válido")
 
 
+SESSION_TTL = 2 * 3600  # misma duración que la cookie
+
+
+def sid_hash(sid: str) -> str:
+    return hashlib.sha256(sid.encode()).hexdigest()
+
+
 def start_session(request: Request, uid: int):
+    """Crea una sesión registrada en el servidor. La cookie solo lleva un identificador
+    aleatorio (sid); si el servidor lo borra, la cookie deja de valer aunque siga firmada."""
     request.session.clear()  # sesión nueva al entrar (evita fijación de sesión)
-    request.session["uid"] = uid
+    sid = secrets.token_urlsafe(32)
+    with db() as c:
+        c.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))  # limpia caducadas
+        c.execute("INSERT INTO sessions(sid_hash, user_id, expires) VALUES(?, ?, ?)",
+                  (sid_hash(sid), uid, time.time() + SESSION_TTL))
+    request.session["sid"] = sid
     request.session["csrf"] = secrets.token_urlsafe(32)
 
 
+def end_session(request: Request):
+    """Borra la sesión en el servidor (no basta con vaciar la cookie del navegador)."""
+    sid = request.session.get("sid")
+    if sid:
+        with db() as c:
+            c.execute("DELETE FROM sessions WHERE sid_hash = ?", (sid_hash(sid),))
+    request.session.clear()
+
+
 def current_user(request: Request):
-    uid = request.session.get("uid")
-    if not uid:
+    sid = request.session.get("sid")
+    if not sid:
         return None
     with db() as c:
-        return c.execute("SELECT id, email FROM users WHERE id = ?", (uid,)).fetchone()
+        return c.execute(
+            "SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id "
+            "WHERE s.sid_hash = ? AND s.expires > ?", (sid_hash(sid), time.time())).fetchone()
 
 
 def render(request: Request, name: str, status: int = 200, **ctx):
@@ -256,7 +285,7 @@ def login(request: Request, email: str = Form(""), password: str = Form(""), csr
 @app.post("/logout")
 def logout(request: Request, csrf: str = Form("")):
     verify_csrf(request, csrf)
-    request.session.clear()
+    end_session(request)  # antes: request.session.clear() (la cookie copiada seguía valiendo)
     return RedirectResponse("/login", 303)
 
 

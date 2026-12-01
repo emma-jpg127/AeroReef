@@ -106,3 +106,15 @@ def test_estaticos_llevan_version_para_evitar_la_cache():
     html = c.get("/panel").text
     assert re.search(r'/static/style\.css\?v=[0-9a-f]{10}"', html)
     assert re.search(r'/static/aquarium\.js\?v=[0-9a-f]{10}"', html)
+
+
+def test_cookie_copiada_no_sirve_tras_cerrar_sesion():
+    """Mejora de Puesta en Producción Segura: el logout invalida la sesión en el servidor."""
+    c = new_user("logout@lab.test")
+    robada = c.cookies.get("cf_session")          # copia de la cookie antes de salir
+    assert c.get("/api/peces").status_code == 200
+    c.post("/logout", data={"csrf": token(c.get("/panel").text)})
+    atacante = TestClient(app)
+    atacante.cookies.set("cf_session", robada)
+    assert atacante.get("/api/peces").status_code == 401
+    assert atacante.get("/panel", follow_redirects=False).headers["location"] == "/login"
