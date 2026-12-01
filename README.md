@@ -55,7 +55,7 @@ python -m pytest
 | `tests/test_app.py` | Pruebas automáticas |
 | `Dockerfile`, `compose.yaml` | Imagen y despliegue del contenedor |
 | `.env.example` | Plantilla de configuración, sin secretos |
-| `entregas/PLANTILLA.md` | Plantilla para las entregas de la práctica |
+| `entregas/` | Entregas de la práctica en PDF, una por sesión |
 
 ## Normas del laboratorio
 
